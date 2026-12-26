@@ -8,12 +8,12 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: { origin: '*', methods: ['GET', 'POST'] },
   transports: ['websocket', 'polling'],
-  maxHttpBufferSize: 10 * 1024 * 1024
+  maxHttpBufferSize: 64 * 1024 * 1024
 });
 const PORT = process.env.PORT || 3000;
 const lobbies = new Map();
 const id = () => crypto.randomBytes(4).toString('hex').toUpperCase();
-const validDiff = d => ['normal', 'hardcore', 'extreme', 'endless', 'infection'].includes(d);
+const validDiff = d => ['normal', 'hardcore', 'extreme', 'endless', 'infection', 'custom'].includes(d);
 
 function publicLobby(l) {
   return {
@@ -27,7 +27,7 @@ function publicLobby(l) {
 function publishList() { io.emit('lobby:list', [...lobbies.values()].map(publicLobby)); }
 function startIfReady(l) {
   if (l.difficulty && l.players.length === l.maxPlayers) {
-    io.to(l.id).emit('game:begin', { difficulty: l.difficulty, maxPlayers: l.maxPlayers });
+    io.to(l.id).emit('game:begin', { difficulty: l.difficulty, maxPlayers: l.maxPlayers, customConfig: l.customConfig || null });
   }
 }
 function leave(socket, kicked = false) {
@@ -65,7 +65,7 @@ io.on('connection', socket => {
     if (![2, 3, 4].includes(maxPlayers)) return socket.emit('lobby:error', { message: 'Количество игроков должно быть от 2 до 4.' });
     if (socket.data.lobbyId) leave(socket);
     const lid = id();
-    const l = { id: lid, name, host: socket.id, players: [socket.id], maxPlayers, difficulty: null, state: null };
+    const l = { id: lid, name, host: socket.id, players: [socket.id], maxPlayers, difficulty: null, customConfig: null, state: null };
     lobbies.set(lid, l);
     socket.join(lid);
     socket.data.lobbyId = lid;
@@ -101,6 +101,14 @@ io.on('connection', socket => {
       return socket.emit('lobby:error', { message: 'Special-сложности доступны только для 2 игроков.' });
     }
     l.difficulty = d;
+    if (d === 'custom') {
+      const c = data?.customConfig || {};
+      const size = Math.max(3, Math.min(999, Math.floor(Number(c.size) || 40)));
+      const greenPercent = Math.max(0.01, Math.min(0.99, Number(c.greenPercent) || 0.35));
+      const allowed = ['changeCells','fakeHorses','wall','baltic','magnus','bomber','flood','mines','usa','chess','godmode'];
+      const mods = {}; for (const key of allowed) mods[key] = !!c.mods?.[key];
+      l.customConfig = { size, greenPercent, sandbox: !!c.sandbox, mods };
+    } else l.customConfig = null;
     startIfReady(l);
     publishList();
   });
